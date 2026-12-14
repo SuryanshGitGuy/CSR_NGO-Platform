@@ -98,6 +98,18 @@ def get_current_user(
     return user
 
 
+def get_optional_current_user(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User | None:
+    cached = getattr(request.state, "auth_claims", None)
+    if cached is None and credentials is None:
+        return None
+    claims = get_current_claims(request, credentials)
+    return get_current_user(claims, db)
+
+
 def require_roles(*allowed_roles: UserRole) -> Callable[[User], User]:
     allowed_set = set(allowed_roles)
 

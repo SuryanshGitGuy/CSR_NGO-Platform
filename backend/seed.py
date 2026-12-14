@@ -395,10 +395,13 @@ def ensure_score_snapshot(
     review_scores: list[float],
 ) -> ScoreSnapshot:
     existing = db.execute(
-        select(ScoreSnapshot).where(
+        select(ScoreSnapshot)
+        .where(
             ScoreSnapshot.ngo_org_id == ngo_org.id,
             ScoreSnapshot.metric_version == "1.0.0",
         )
+        .order_by(ScoreSnapshot.computed_at.desc())
+        .limit(1)
     ).scalar_one_or_none()
     if existing is not None:
         return existing

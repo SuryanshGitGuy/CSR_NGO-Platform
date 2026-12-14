@@ -1,21 +1,32 @@
 from datetime import date
+from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import PLATFORM_ADMIN_ROLES, require_roles
+from app.api.deps import ALL_ROLES, PLATFORM_ADMIN_ROLES, require_roles
 from app.db.session import get_db
 from app.models import (
     Document,
     DocumentReviewStatus,
     DocumentType,
+    Organization,
+    OrgType,
     User,
     UserRole,
+    VerificationStatus,
 )
-from app.schemas.common import DocumentDetailOut, DocumentReviewUpdate
+from app.schemas.common import (
+    DocumentDetailOut,
+    DocumentReviewResultOut,
+    DocumentReviewUpdate,
+    DocumentSummaryOut,
+    ScoreSnapshotOut,
+)
 from app.services.audit import append_audit_log
+from app.services.scoring import REQUIRED_NGO_DOC_TYPES, recompute_ngo_score_snapshot
 from app.services.storage import build_object_key, get_storage_backend
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
@@ -29,9 +40,20 @@ UPLOAD_ALLOWED_ROLES = (
 )
 
 
+def _can_access_full_document(user: User, doc: Document) -> bool:
+    if user.role == UserRole.PLATFORM_VERIFIER:
+        return True
+    return user.organization_id == doc.organization_id and user.role in (
+        UserRole.NGO_ADMIN,
+        UserRole.COMPANY_ADMIN,
+    )
+
+
 @router.get("", response_model=list[DocumentDetailOut])
 def list_org_documents(
-    current_user: User = Depends(require_roles(*UPLOAD_ALLOWED_ROLES, UserRole.MODERATOR)),
+    current_user: User = Depends(
+        require_roles(*UPLOAD_ALLOWED_ROLES, UserRole.MODERATOR)
+    ),
     db: Session = Depends(get_db),
 ) -> list[DocumentDetailOut]:
     stmt = select(Document).order_by(Document.created_at.desc())
@@ -103,13 +125,66 @@ async def upload_document(
     return DocumentDetailOut.model_validate(doc)
 
 
-@router.patch("/{doc_id}/review", response_model=DocumentDetailOut)
+@router.get("/{doc_id}", response_model=DocumentDetailOut | DocumentSummaryOut)
+def get_document_metadata(
+    doc_id: UUID,
+    current_user: User = Depends(require_roles(*ALL_ROLES)),
+    db: Session = Depends(get_db),
+) -> DocumentDetailOut | DocumentSummaryOut:
+    doc = db.get(Document, doc_id)
+    if doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found",
+        )
+    if _can_access_full_document(current_user, doc):
+        return DocumentDetailOut.model_validate(doc)
+    return DocumentSummaryOut.model_validate(doc)
+
+
+@router.get("/{doc_id}/download")
+def download_document_binary(
+    doc_id: UUID,
+    current_user: User = Depends(require_roles(*ALL_ROLES)),
+    db: Session = Depends(get_db),
+) -> Response:
+    doc = db.get(Document, doc_id)
+    if doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found",
+        )
+    if not _can_access_full_document(current_user, doc):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Document binary downloads are restricted to owning org admins and PLATFORM_VERIFIER",
+        )
+
+    storage = get_storage_backend()
+    if not storage.exists(doc.file_path):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document file missing in storage",
+        )
+    content = storage.read(doc.file_path)
+    filename = Path(doc.file_path).name
+    return Response(
+        content=content,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-File-SHA256": doc.file_sha256,
+        },
+    )
+
+
+@router.patch("/{doc_id}/review", response_model=DocumentReviewResultOut)
 def review_document(
     doc_id: UUID,
     payload: DocumentReviewUpdate,
-    current_user: User = Depends(require_roles(*PLATFORM_ADMIN_ROLES)),
+    current_user: User = Depends(require_roles(UserRole.PLATFORM_VERIFIER)),
     db: Session = Depends(get_db),
-) -> DocumentDetailOut:
+) -> DocumentReviewResultOut:
     doc = db.get(Document, doc_id)
     if doc is None:
         raise HTTPException(
@@ -117,8 +192,16 @@ def review_document(
             detail="Document not found",
         )
 
+    org = db.get(Organization, doc.organization_id)
+    if org is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document organization not found",
+        )
+
     doc.review_status = payload.review_status
     doc.reviewed_by = current_user.id
+    db.flush()
 
     append_audit_log(
         db,
@@ -132,6 +215,72 @@ def review_document(
             "review_status": payload.review_status.value,
         },
     )
+
+    today = date.today()
+    org_docs = db.execute(
+        select(Document).where(Document.organization_id == org.id)
+    ).scalars().all()
+
+    prev_org_status = org.verification_status
+    if org.org_type == OrgType.NGO:
+        approved_valid_types = {
+            d.doc_type
+            for d in org_docs
+            if d.doc_type in REQUIRED_NGO_DOC_TYPES
+            and d.review_status == DocumentReviewStatus.APPROVED
+            and (d.valid_until is None or d.valid_until >= today)
+        }
+        if approved_valid_types == REQUIRED_NGO_DOC_TYPES:
+            org.verification_status = VerificationStatus.VERIFIED
+        elif prev_org_status == VerificationStatus.VERIFIED:
+            org.verification_status = VerificationStatus.PENDING
+    elif org.org_type == OrgType.COMPANY:
+        has_valid_auth = any(
+            d.doc_type == DocumentType.AUTH_LETTER
+            and d.review_status == DocumentReviewStatus.APPROVED
+            and (d.valid_until is None or d.valid_until >= today)
+            for d in org_docs
+        )
+        if has_valid_auth:
+            org.verification_status = VerificationStatus.VERIFIED
+        elif prev_org_status == VerificationStatus.VERIFIED:
+            org.verification_status = VerificationStatus.PENDING
+
+    if org.verification_status != prev_org_status:
+        db.flush()
+        append_audit_log(
+            db,
+            actor_user_id=current_user.id,
+            action=(
+                "ORG_VERIFIED"
+                if org.verification_status == VerificationStatus.VERIFIED
+                else "ORG_VERIFICATION_REVOKED"
+            ),
+            target_type="organization",
+            target_id=str(org.id),
+            payload={
+                "previous_status": prev_org_status.value,
+                "new_status": org.verification_status.value,
+                "triggered_by_document_id": str(doc.id),
+            },
+        )
+
+    latest_snapshot = None
+    if org.org_type == OrgType.NGO:
+        latest_snapshot = recompute_ngo_score_snapshot(db, org.id)
+
     db.commit()
     db.refresh(doc)
-    return DocumentDetailOut.model_validate(doc)
+    db.refresh(org)
+    if latest_snapshot is not None:
+        db.refresh(latest_snapshot)
+
+    return DocumentReviewResultOut(
+        document=DocumentDetailOut.model_validate(doc),
+        organization_verification_status=org.verification_status,
+        latest_score=(
+            ScoreSnapshotOut.model_validate(latest_snapshot)
+            if latest_snapshot is not None
+            else None
+        ),
+    )

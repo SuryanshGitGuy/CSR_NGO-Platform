@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.models.enums import (
+    AuthorSide,
     CaptureMethod,
     ConfidenceLevel,
     DocumentReviewStatus,
@@ -15,6 +16,7 @@ from app.models.enums import (
     OrgType,
     ReviewState,
     SectorType,
+    TicketState,
     UserRole,
     VerificationStatus,
     VisibilityLevel,
@@ -44,6 +46,16 @@ class UserOut(BaseModel):
     created_at: datetime
 
 
+class NGOProfileInput(BaseModel):
+    summary: str | None = None
+    sectors: list[SectorType] = Field(min_length=1)
+    schedule_vii_clauses: list[str] = Field(min_length=1)
+    states_districts: list[dict[str, str]] = Field(min_length=1)
+    min_budget_inr: int = Field(ge=0)
+    max_budget_inr: int = Field(ge=0)
+    active_engagement_visibility: VisibilityLevel = VisibilityLevel.VERIFIED_COMPANIES
+
+
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=6, max_length=128)
@@ -56,6 +68,7 @@ class RegisterOrgRequest(BaseModel):
     full_name: str = Field(min_length=2, max_length=255)
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
+    ngo_profile: NGOProfileInput | None = None
 
 
 class AuthTokenResponse(BaseModel):
@@ -94,13 +107,14 @@ class NGOProfileOut(BaseModel):
 
 
 class DocumentSummaryOut(BaseModel):
+    """Tiered visibility view: never exposes raw file_path or binary content."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     organization_id: UUID
     doc_type: DocumentType
     doc_number: str
-    file_sha256: str
     valid_until: date | None
     review_status: DocumentReviewStatus
     created_at: datetime
@@ -108,6 +122,7 @@ class DocumentSummaryOut(BaseModel):
 
 class DocumentDetailOut(DocumentSummaryOut):
     file_path: str
+    file_sha256: str
     extracted_fields: dict[str, Any] | None = None
     extraction_confidence: float | None = None
     reviewed_by: UUID | None = None
@@ -115,6 +130,12 @@ class DocumentDetailOut(DocumentSummaryOut):
 
 class DocumentReviewUpdate(BaseModel):
     review_status: DocumentReviewStatus
+
+
+class DocumentReviewResultOut(BaseModel):
+    document: DocumentDetailOut
+    organization_verification_status: VerificationStatus
+    latest_score: ScoreSnapshotOut | None = None
 
 
 class ReviewOut(BaseModel):
@@ -134,10 +155,37 @@ class ReviewOut(BaseModel):
     created_at: datetime
 
 
+class ReviewCreateRequest(BaseModel):
+    metric_version: str = "1.0.0"
+    core_scores: dict[str, float]
+    sector_scores: dict[str, float]
+    narrative_strengths: str | None = None
+    narrative_weaknesses: str | None = None
+
+
+class ReviewSubmitResultOut(BaseModel):
+    review: ReviewOut
+    latest_score: ScoreSnapshotOut
+
+
 class NGOListItemOut(BaseModel):
     organization: OrganizationOut
     profile: NGOProfileOut | None
     latest_score: ScoreSnapshotOut | None
+    approved_document_count: int
+
+
+class NGOSearchItemOut(BaseModel):
+    organization: OrganizationOut
+    profile: NGOProfileOut | None
+    fit_score: float
+    fit_breakdown: dict[str, float]
+    trust_score: float
+    performance_score: float
+    confidence_level: ConfidenceLevel
+    review_count: int
+    active_engagement_count: int | None
+    active_engagement_visibility: VisibilityLevel
     approved_document_count: int
 
 
@@ -162,8 +210,19 @@ class EvidenceOut(BaseModel):
     latitude: float | None
     longitude: float | None
     captured_at: datetime
+    exif_metadata: dict[str, Any] | None = None
     beneficiary_consent_confirmed: bool
     verification_status: EvidenceVerificationStatus
+
+
+class MilestoneCreateRequest(BaseModel):
+    title: str = Field(min_length=2, max_length=255)
+    description: str | None = None
+    due_date: date
+
+
+class MilestoneStatusUpdateRequest(BaseModel):
+    status: MilestoneStatus
 
 
 class MilestoneOut(BaseModel):
@@ -176,6 +235,21 @@ class MilestoneOut(BaseModel):
     due_date: date
     status: MilestoneStatus
     evidence_items: list[EvidenceOut] = []
+
+
+class EngagementCreateRequest(BaseModel):
+    ngo_org_id: UUID
+    title: str = Field(min_length=3, max_length=255)
+    sector: SectorType
+    state: str = Field(min_length=2, max_length=100)
+    district: str = Field(min_length=2, max_length=100)
+    budget_inr: int = Field(gt=0)
+    visibility: VisibilityLevel = VisibilityLevel.VERIFIED_COMPANIES
+    milestones: list[MilestoneCreateRequest] = []
+
+
+class EngagementStatusUpdateRequest(BaseModel):
+    status: EngagementStatus
 
 
 class EngagementOut(BaseModel):
@@ -197,6 +271,64 @@ class EngagementOut(BaseModel):
     confirmed_by_ngo_at: datetime | None
     created_at: datetime
     milestones: list[MilestoneOut] = []
+
+
+class StatusReportStructuredData(BaseModel):
+    done: str
+    remaining: str
+    blockers: str = ""
+    spend_inr: int = Field(ge=0)
+
+
+class StatusReportCreateRequest(BaseModel):
+    period_label: str = Field(min_length=2, max_length=50)
+    completion_pct: int = Field(ge=0, le=100)
+    structured_data: StatusReportStructuredData
+
+
+class StatusReportOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    engagement_id: UUID
+    author_side: AuthorSide
+    author_user_id: UUID
+    period_label: str
+    completion_pct: int
+    structured_data: dict[str, Any]
+    created_at: datetime
+
+
+class TicketCreateRequest(BaseModel):
+    review_id: UUID
+    ngo_public_reply: str | None = None
+    dispute_reason: str | None = None
+
+
+class TicketReplyRequest(BaseModel):
+    ngo_public_reply: str = Field(min_length=1)
+
+
+class TicketModerateRequest(BaseModel):
+    state: TicketState
+    decision_notes: str = Field(min_length=2)
+    adjusted_core_scores: dict[str, float] | None = None
+    adjusted_sector_scores: dict[str, float] | None = None
+    recalculate_score: bool = True
+
+
+class TicketOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    review_id: UUID
+    raised_by_org_id: UUID
+    ngo_public_reply: str | None
+    dispute_reason: str | None
+    state: TicketState
+    moderator_id: UUID | None
+    decision_notes: str | None
+    updated_at: datetime
 
 
 class MetricSetOut(BaseModel):
