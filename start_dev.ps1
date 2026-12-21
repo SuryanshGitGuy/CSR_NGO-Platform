@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
     Launches the local CSRseVikaas development stack:
-      1. PostgreSQL 16.16 (127.0.0.1:5432)
-      2. FastAPI backend  (http://127.0.0.1:8000, with --reload)
-      3. Vite frontend    (http://localhost:5173)
+1. PostgreSQL 16.16 (127.0.0.1:5432)
+2. FastAPI backend  (http://127.0.0.1:8000, with --reload)
+3. Vite frontend    (http://localhost:5173)
 #>
 
 $ErrorActionPreference = "Stop"
@@ -46,7 +46,7 @@ if ($pgAlreadyUp) {
 
     Write-Host "[1/3] Launching PostgreSQL 16.16 on 127.0.0.1:5432..." -ForegroundColor Yellow
     Start-Process -FilePath "powershell.exe" `
-        -ArgumentList "-NoExit", "-Command", "& `"$postgresExe`" -D `"$pgData`" -p 5432" `
+        -ArgumentList "-NoExit", "-Command", "& '$postgresExe' -D '$pgData' -p 5432" `
         -WindowStyle Normal | Out-Null
 
     $ready = $false
@@ -78,13 +78,13 @@ try {
 # 2. FastAPI backend with --reload
 Write-Host "[2/3] Launching FastAPI backend on http://127.0.0.1:8000 (--reload)..." -ForegroundColor Yellow
 Start-Process -FilePath "powershell.exe" `
-    -ArgumentList "-NoExit", "-Command", "Set-Location `"$backendDir`"; & `"$venvPython`" -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000" `
+    -ArgumentList "-NoExit", "-Command", "Set-Location '$backendDir'; & '$venvPython' -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000" `
     -WindowStyle Normal | Out-Null
 
 # 3. Vite frontend dev server on http://localhost:5173
 Write-Host "[3/3] Launching Vite frontend on http://localhost:5173..." -ForegroundColor Yellow
 Start-Process -FilePath "powershell.exe" `
-    -ArgumentList "-NoExit", "-Command", "Set-Location `"$frontendDir`"; npm run dev" `
+    -ArgumentList "-NoExit", "-Command", "Set-Location '$frontendDir'; npm run dev" `
     -WindowStyle Normal | Out-Null
 
 # Wait and verify HTTP readiness
