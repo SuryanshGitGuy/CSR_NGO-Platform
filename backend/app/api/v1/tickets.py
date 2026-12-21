@@ -164,7 +164,9 @@ def post_public_reply(
 def moderate_ticket(
     ticket_id: UUID,
     payload: TicketModerateRequest,
-    current_user: User = Depends(require_roles(UserRole.MODERATOR)),
+    current_user: User = Depends(
+        require_roles(UserRole.MODERATOR, UserRole.PLATFORM_VERIFIER)
+    ),
     db: Session = Depends(get_db),
 ) -> TicketOut:
     ticket = db.get(Ticket, ticket_id)
