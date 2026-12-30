@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -200,6 +200,7 @@ def recompute_ngo_score_snapshot(
             },
         },
         metric_version=metric_version,
+        computed_at=datetime.now(timezone.utc),
     )
     db.add(snapshot)
     db.flush()

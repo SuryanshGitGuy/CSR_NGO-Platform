@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.v1 import (
+    anomalies,
     audit,
     auth,
     documents,
@@ -24,5 +25,6 @@ api_router.include_router(engagements.router)
 api_router.include_router(milestones.router)
 api_router.include_router(evidence.router)
 api_router.include_router(reviews.router)
+api_router.include_router(anomalies.router)
 api_router.include_router(tickets.router)
 api_router.include_router(audit.router)

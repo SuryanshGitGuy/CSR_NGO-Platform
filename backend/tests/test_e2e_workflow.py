@@ -22,7 +22,6 @@ from app.models import (
 )
 from app.services.audit import verify_audit_chain
 from app.services.scoring import compute_bayesian_performance, compute_review_score
-from seed import seed_database
 
 
 def _make_jpeg_with_exif_gps() -> bytes:
@@ -44,12 +43,6 @@ def _make_jpeg_with_exif_gps() -> bytes:
     buf = io.BytesIO()
     img.save(buf, format="JPEG", exif=exif.tobytes())
     return buf.getvalue()
-
-
-@pytest.fixture(scope="module")
-def client() -> TestClient:
-    seed_database()
-    return TestClient(app)
 
 
 @pytest.fixture()

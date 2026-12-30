@@ -15,13 +15,6 @@ from app.services.doc_extractor import (
     clamp_confidence,
     extract_document_fields,
 )
-from seed import seed_database
-
-
-@pytest.fixture(scope="module")
-def client() -> TestClient:
-    seed_database()
-    return TestClient(app)
 
 
 @pytest.fixture()

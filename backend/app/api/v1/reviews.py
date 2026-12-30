@@ -17,12 +17,14 @@ from app.models import (
     VisibilityLevel,
 )
 from app.schemas.common import (
+    ReviewAnomalyResultOut,
     ReviewCreateRequest,
     ReviewOut,
     ReviewSubmitResultOut,
     ScoreSnapshotOut,
 )
 from app.services.audit import append_audit_log
+from app.services.review_anomaly import analyze_review_anomalies
 from app.services.scoring import compute_review_score, recompute_ngo_score_snapshot
 
 router = APIRouter(prefix="/engagements", tags=["Reviews"])
@@ -127,6 +129,22 @@ def submit_review(
     snapshot = recompute_ngo_score_snapshot(
         db, eng.ngo_org_id, metric_version=metric_set.version
     )
+
+    anomaly_report = analyze_review_anomalies(db, review.id)
+    if anomaly_report["is_flagged"]:
+        append_audit_log(
+            db,
+            actor_user_id=current_user.id,
+            action="REVIEW_ANOMALY_FLAGGED",
+            target_type="review",
+            target_id=str(review.id),
+            payload={
+                "severity": anomaly_report["severity"],
+                "flag_types": [f["flag_type"] for f in anomaly_report["flags"]],
+                "flag_count": anomaly_report["flag_count"],
+            },
+        )
+
     db.commit()
     db.refresh(review)
     db.refresh(snapshot)
@@ -134,6 +152,7 @@ def submit_review(
     return ReviewSubmitResultOut(
         review=ReviewOut.model_validate(review),
         latest_score=ScoreSnapshotOut.model_validate(snapshot),
+        anomaly_check=ReviewAnomalyResultOut.model_validate(anomaly_report),
     )
 
 

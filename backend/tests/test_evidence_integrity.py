@@ -14,7 +14,6 @@ from app.main import app
 from app.models import AuditLog, Organization, User, UserRole
 from app.services.audit import verify_audit_chain
 from app.services.evidence_integrity import compute_hamming_distance
-from seed import seed_database
 
 
 def _make_patterned_image(
@@ -67,12 +66,6 @@ def test_compute_hamming_distance_unit() -> None:
     ):
         with pytest.raises(ValueError):
             compute_hamming_distance(bad_a, bad_b)
-
-
-@pytest.fixture(scope="module")
-def client() -> TestClient:
-    seed_database()
-    return TestClient(app)
 
 
 @pytest.fixture()

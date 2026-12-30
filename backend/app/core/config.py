@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     DHASH_EXACT_THRESHOLD: int = 0
     DHASH_NEAR_THRESHOLD: int = 8
 
+    # Review Anomaly Flagging (Build 2C)
+    ANOMALY_TEXT_SIMILARITY_THRESHOLD: float = 0.85
+    ANOMALY_SCORE_DEVIATION_THRESHOLD: float = 25.0
+    ANOMALY_BURST_HOURS: int = 24
+    ANOMALY_BURST_COUNT: int = 3
+
     @property
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]

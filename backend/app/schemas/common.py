@@ -163,9 +163,36 @@ class ReviewCreateRequest(BaseModel):
     narrative_weaknesses: str | None = None
 
 
+class AnomalyFlagOut(BaseModel):
+    flag_type: str
+    severity: str
+    summary: str
+    score: float
+    matched_review_ids: list[str] = []
+
+
+class ReviewAnomalyResultOut(BaseModel):
+    review_id: UUID
+    ngo_org_id: UUID
+    is_flagged: bool
+    severity: str
+    flag_count: int
+    flags: list[AnomalyFlagOut] = []
+
+
+class ModerationAnomalyItemOut(ReviewAnomalyResultOut):
+    engagement_id: UUID
+    engagement_title: str
+    ngo_name: str
+    computed_score: float
+    review_state: str
+    created_at: str
+
+
 class ReviewSubmitResultOut(BaseModel):
     review: ReviewOut
     latest_score: ScoreSnapshotOut
+    anomaly_check: ReviewAnomalyResultOut | None = None
 
 
 class NGOListItemOut(BaseModel):
