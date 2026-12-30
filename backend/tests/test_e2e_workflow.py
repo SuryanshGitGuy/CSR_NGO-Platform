@@ -2,6 +2,7 @@ from datetime import date
 import hashlib
 import io
 import uuid
+import os
 
 from fastapi.testclient import TestClient
 from PIL import ExifTags, Image
@@ -26,7 +27,7 @@ from seed import seed_database
 
 def _make_jpeg_with_exif_gps() -> bytes:
     """Create a real JPEG image in memory with EXIF DateTimeOriginal and GPS coordinates (Jaipur)."""
-    img = Image.new("RGB", (64, 64), color=(24, 120, 96))
+    img = Image.frombytes("RGB", (32, 32), os.urandom(32 * 32 * 3))
     exif = Image.Exif()
     exif[ExifTags.Base.Make] = "CSRseVikaasTestCam"
     exif[ExifTags.Base.DateTimeOriginal] = "2026:12:14 10:30:00"
@@ -709,7 +710,7 @@ def test_reviewer_role_in_app_camera_and_rejected_ticket(
 
     # IN_APP_CAMERA evidence without EXIF GPS uses live coordinates
     png_buf = io.BytesIO()
-    Image.new("RGB", (32, 32), color=(10, 80, 140)).save(png_buf, format="PNG")
+    Image.frombytes("RGB", (32, 32), os.urandom(32 * 32 * 3)).save(png_buf, format="PNG")
     ev = client.post(
         f"/api/v1/milestones/{ms_id}/evidence",
         headers=ngo_headers,

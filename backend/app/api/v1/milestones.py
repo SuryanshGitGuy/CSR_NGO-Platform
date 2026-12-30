@@ -16,8 +16,14 @@ from app.models import (
     User,
     UserRole,
 )
-from app.schemas.common import EvidenceOut, MilestoneOut, MilestoneStatusUpdateRequest
+from app.schemas.common import (
+    DuplicateCheckResultOut,
+    EvidenceOut,
+    MilestoneOut,
+    MilestoneStatusUpdateRequest,
+)
 from app.services.audit import append_audit_log
+from app.services.evidence_integrity import check_evidence_duplicates
 from app.services.exif import extract_image_metadata
 from app.services.storage import build_object_key, get_storage_backend
 
@@ -135,6 +141,30 @@ async def upload_milestone_evidence(
         milestone.status = MilestoneStatus.SUBMITTED
 
     db.flush()
+
+    dup_report = check_evidence_duplicates(db, ev.id)
+    if dup_report["is_flagged"]:
+        ev.verification_status = EvidenceVerificationStatus.FLAGGED
+        db.flush()
+        min_dist = min(
+            (m["hamming_distance"] for m in dup_report["matches"]),
+            default=0,
+        )
+        append_audit_log(
+            db,
+            actor_user_id=current_user.id,
+            action="EVIDENCE_DUPLICATE_FLAGGED",
+            target_type="evidence",
+            target_id=str(ev.id),
+            payload={
+                "match_count": dup_report["match_count"],
+                "min_hamming_distance": min_dist,
+                "matched_evidence_ids": [
+                    m["matched_evidence_id"] for m in dup_report["matches"]
+                ],
+            },
+        )
+
     append_audit_log(
         db,
         actor_user_id=current_user.id,
@@ -148,11 +178,14 @@ async def upload_milestone_evidence(
             "perceptual_hash": exif_res.perceptual_hash,
             "has_gps": has_gps,
             "milestone_status": milestone.status.value,
+            "verification_status": ev.verification_status.value,
         },
     )
     db.commit()
     db.refresh(ev)
-    return EvidenceOut.model_validate(ev)
+    out = EvidenceOut.model_validate(ev)
+    out.duplicate_check = DuplicateCheckResultOut.model_validate(dup_report)
+    return out
 
 
 @router.patch("/{milestone_id}/status", response_model=MilestoneOut)

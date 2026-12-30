@@ -220,6 +220,25 @@ export interface NGOSearchItem {
   approved_document_count: number;
 }
 
+export interface DuplicateMatch {
+  matched_evidence_id: string;
+  milestone_id: string;
+  engagement_id: string;
+  engagement_title: string;
+  ngo_name: string;
+  same_engagement: boolean;
+  match_type: "EXACT_SHA256" | "EXACT_DHASH" | "NEAR_DHASH" | string;
+  hamming_distance: number;
+  captured_at: string;
+}
+
+export interface DuplicateCheckResult {
+  evidence_id: string;
+  is_flagged: boolean;
+  match_count: number;
+  matches: DuplicateMatch[];
+}
+
 export interface EvidenceItem {
   id: string;
   milestone_id: string;
@@ -233,6 +252,7 @@ export interface EvidenceItem {
   captured_at: string;
   beneficiary_consent_confirmed: boolean;
   verification_status: "PENDING" | "VERIFIED" | "FLAGGED";
+  duplicate_check?: DuplicateCheckResult | null;
 }
 
 export interface MilestoneCreatePayload {

@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-2.5-flash"
     AI_EXTRACTION_MODE: Literal["auto", "gemini", "mock"] = "auto"
 
+    # Evidence Integrity / dHash Duplicate Detection (Build 2B)
+    DHASH_EXACT_THRESHOLD: int = 0
+    DHASH_NEAR_THRESHOLD: int = 8
+
     @property
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]

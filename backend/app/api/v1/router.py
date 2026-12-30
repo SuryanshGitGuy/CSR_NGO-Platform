@@ -5,6 +5,7 @@ from app.api.v1 import (
     auth,
     documents,
     engagements,
+    evidence,
     metrics,
     milestones,
     ngos,
@@ -21,6 +22,7 @@ api_router.include_router(ngos.router)
 api_router.include_router(documents.router)
 api_router.include_router(engagements.router)
 api_router.include_router(milestones.router)
+api_router.include_router(evidence.router)
 api_router.include_router(reviews.router)
 api_router.include_router(tickets.router)
 api_router.include_router(audit.router)

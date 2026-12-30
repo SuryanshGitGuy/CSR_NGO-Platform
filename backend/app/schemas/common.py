@@ -197,6 +197,25 @@ class NGODetailOut(BaseModel):
     reviews: list[ReviewOut]
 
 
+class DuplicateMatchOut(BaseModel):
+    matched_evidence_id: UUID
+    milestone_id: UUID
+    engagement_id: UUID
+    engagement_title: str
+    ngo_name: str
+    same_engagement: bool
+    match_type: str
+    hamming_distance: int
+    captured_at: str
+
+
+class DuplicateCheckResultOut(BaseModel):
+    evidence_id: UUID
+    is_flagged: bool
+    match_count: int
+    matches: list[DuplicateMatchOut] = []
+
+
 class EvidenceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -213,6 +232,7 @@ class EvidenceOut(BaseModel):
     exif_metadata: dict[str, Any] | None = None
     beneficiary_consent_confirmed: bool
     verification_status: EvidenceVerificationStatus
+    duplicate_check: DuplicateCheckResultOut | None = None
 
 
 class MilestoneCreateRequest(BaseModel):

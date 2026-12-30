@@ -5,6 +5,7 @@ import type {
   DocumentDetail,
   DocumentReviewResult,
   DocumentReviewStatus,
+  DuplicateCheckResult,
   EngagementCreatePayload,
   EngagementItem,
   EngagementStatus,
@@ -178,6 +179,8 @@ export const api = {
       method: "POST",
       body: formData,
     }),
+  checkEvidenceDuplicates: (evidenceId: string) =>
+    request<DuplicateCheckResult>(`/api/v1/evidence/${evidenceId}/duplicates`),
   listStatusReports: (engagementId: string) =>
     request<StatusReportItem[]>(`/api/v1/engagements/${engagementId}/reports`),
   createStatusReport: (

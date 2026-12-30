@@ -1,17 +1,21 @@
 import { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   Camera,
   CheckCircle2,
   ClipboardCheck,
   FileSpreadsheet,
+  Loader2,
   Lock,
   MapPin,
   Navigation,
   Plus,
+  ScanSearch,
   Send,
 } from "lucide-react";
 import { api } from "../lib/api";
 import type {
+  DuplicateCheckResult,
   EngagementItem,
   EngagementStatus,
   MetricSet,
@@ -73,6 +77,12 @@ export function EngagementsWorkspace({
   );
   const [consentConfirmed, setConsentConfirmed] = useState(false);
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
+  const [duplicateResults, setDuplicateResults] = useState<
+    Record<string, DuplicateCheckResult>
+  >({});
+  const [checkingDuplicateId, setCheckingDuplicateId] = useState<string | null>(
+    null
+  );
 
   // Status report form
   const [periodLabel, setPeriodLabel] = useState("Q4-2026");
@@ -165,6 +175,30 @@ export function EngagementsWorkspace({
     (currentUser.role === "COMPANY_ADMIN" || currentUser.role === "REVIEWER") &&
     selected &&
     (selected.status === "COMPLETED" || selected.status === "FINAL_REVIEW");
+
+  const canCheckDuplicates =
+    currentUser.role === "PLATFORM_VERIFIER" ||
+    currentUser.role === "MODERATOR" ||
+    (isCompanyParticipant &&
+      (currentUser.role === "COMPANY_ADMIN" ||
+        currentUser.role === "CSR_MANAGER" ||
+        currentUser.role === "REVIEWER")) ||
+    (isNgoParticipant && currentUser.role === "NGO_ADMIN");
+
+  async function handleCheckDuplicates(evidenceId: string) {
+    setCheckingDuplicateId(evidenceId);
+    setError(null);
+    try {
+      const result = await api.checkEvidenceDuplicates(evidenceId);
+      setDuplicateResults((prev) => ({ ...prev, [evidenceId]: result }));
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to check duplicates"
+      );
+    } finally {
+      setCheckingDuplicateId(null);
+    }
+  }
 
   async function handleTransition(nextStatus: EngagementStatus) {
     if (!selected) return;
@@ -709,26 +743,128 @@ export function EngagementsWorkspace({
                         </div>
                       </div>
 
-                      {ms.evidence_items.map((ev) => (
-                        <div
-                          key={ev.id}
-                          className="mt-3 rounded-lg border border-emerald-200 bg-white p-3 text-xs"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              {ev.capture_method} · {ev.verification_status}
-                            </span>
-                            <span className="inline-flex items-center gap-1 font-mono text-slate-600">
-                              <MapPin className="h-3 w-3" />
-                              {ev.latitude ?? "—"}, {ev.longitude ?? "—"}
-                            </span>
+                      {ms.evidence_items.map((ev) => {
+                        const isFlagged = ev.verification_status === "FLAGGED";
+                        const dupResult =
+                          duplicateResults[ev.id] || ev.duplicate_check || null;
+                        const isChecking = checkingDuplicateId === ev.id;
+
+                        return (
+                          <div
+                            key={ev.id}
+                            className={`mt-3 rounded-lg border bg-white p-3 text-xs ${
+                              isFlagged
+                                ? "border-amber-300 bg-amber-50/30"
+                                : "border-emerald-200"
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`inline-flex items-center gap-1 font-medium ${
+                                    isFlagged
+                                      ? "text-amber-800"
+                                      : "text-emerald-700"
+                                  }`}
+                                >
+                                  {isFlagged ? (
+                                    <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                                  ) : (
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                  )}
+                                  {ev.capture_method} · {ev.verification_status}
+                                </span>
+                                {isFlagged && (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-700">
+                                    Possible Duplicate
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="inline-flex items-center gap-1 font-mono text-slate-600">
+                                  <MapPin className="h-3 w-3" />
+                                  {ev.latitude ?? "—"}, {ev.longitude ?? "—"}
+                                </span>
+                                {canCheckDuplicates && (
+                                  <button
+                                    type="button"
+                                    disabled={isChecking}
+                                    onClick={() =>
+                                      void handleCheckDuplicates(ev.id)
+                                    }
+                                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                  >
+                                    {isChecking ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <ScanSearch className="h-3 w-3" />
+                                    )}
+                                    {isChecking
+                                      ? "Checking…"
+                                      : "Check Duplicates"}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <div className="mt-1 truncate font-mono text-[11px] text-slate-400">
+                              SHA-256: {ev.file_sha256}
+                            </div>
+                            {dupResult && (
+                              <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-2.5 text-[11px]">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-semibold text-slate-800">
+                                    Duplicate Scan:{" "}
+                                    {dupResult.match_count === 0
+                                      ? "No visual or SHA-256 matches found"
+                                      : `${dupResult.match_count} match(es) detected`}
+                                  </span>
+                                  <span className="text-[10px] text-slate-500">
+                                    Human review required
+                                  </span>
+                                </div>
+                                {dupResult.matches.length > 0 && (
+                                  <div className="mt-2 space-y-1.5">
+                                    {dupResult.matches.map((m) => (
+                                      <div
+                                        key={m.matched_evidence_id}
+                                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-200 bg-white px-2.5 py-1.5"
+                                      >
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                            {m.match_type}
+                                          </span>
+                                          <span className="font-mono text-[10px] text-slate-600">
+                                            d={m.hamming_distance}
+                                          </span>
+                                          <span className="font-medium text-slate-800">
+                                            {m.engagement_title}
+                                          </span>
+                                          <span
+                                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                              m.same_engagement
+                                                ? "bg-slate-100 text-slate-700"
+                                                : "bg-red-100 text-red-700"
+                                            }`}
+                                          >
+                                            {m.same_engagement
+                                              ? "Same Engagement"
+                                              : "Cross-Engagement"}
+                                          </span>
+                                        </div>
+                                        <span className="text-[10px] text-slate-500">
+                                          {new Date(
+                                            m.captured_at
+                                          ).toLocaleDateString("en-IN")}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
-                          <div className="mt-1 truncate font-mono text-[11px] text-slate-400">
-                            SHA-256: {ev.file_sha256}
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
 
                       {/* Mobile Geotagged Evidence Capture Panel */}
                       {captureMilestone?.id === ms.id && (
