@@ -144,6 +144,10 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ review_status: reviewStatus }),
     }),
+  extractDocument: (documentId: string) =>
+    request<DocumentDetail>(`/api/v1/documents/${documentId}/extract`, {
+      method: "POST",
+    }),
   listEngagements: () => request<EngagementItem[]>("/api/v1/engagements"),
   createEngagement: (payload: EngagementCreatePayload) =>
     request<EngagementItem>("/api/v1/engagements", {

@@ -122,9 +122,25 @@ export interface DocumentSummary {
   created_at: string;
 }
 
+export interface ExtractedDocumentFields {
+  doc_type: string;
+  doc_number: string | null;
+  entity_name: string | null;
+  pan_or_darpan: string | null;
+  issued_date: string | null;
+  valid_until: string | null;
+  issuing_authority: string | null;
+  mismatches: string[];
+  notes: string | null;
+  confidence: number;
+  source?: "gemini" | "mock_fallback" | "unsupported" | string;
+}
+
 export interface DocumentDetail extends DocumentSummary {
   file_path: string;
   file_sha256: string;
+  extracted_fields?: ExtractedDocumentFields | null;
+  extraction_confidence?: number | null;
   reviewed_by: string | null;
 }
 

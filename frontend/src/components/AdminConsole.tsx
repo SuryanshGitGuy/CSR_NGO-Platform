@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
   Gavel,
+  Loader2,
   RefreshCw,
   ShieldAlert,
+  Sparkles,
   XCircle,
 } from "lucide-react";
 import { api } from "../lib/api";
@@ -12,9 +15,37 @@ import type {
   AuditLogEntry,
   DocumentDetail,
   DocumentReviewStatus,
+  DocumentType,
   TicketItem,
   TicketState,
 } from "../types/api";
+
+const AI_EXTRACTABLE_TYPES = new Set<DocumentType>([
+  "CSR_1",
+  "REG_12A",
+  "REG_80G",
+]);
+
+function getConfidenceBadge(confidence: number | null | undefined) {
+  const score = typeof confidence === "number" ? confidence : 0;
+  const pct = `${Math.round(score * 100)}%`;
+  if (score >= 0.85) {
+    return {
+      label: `High · ${pct}`,
+      className: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    };
+  }
+  if (score >= 0.6) {
+    return {
+      label: `Medium · ${pct}`,
+      className: "bg-amber-50 text-amber-700 border-amber-200",
+    };
+  }
+  return {
+    label: `Low · ${pct}`,
+    className: "bg-red-50 text-red-700 border-red-200",
+  };
+}
 
 interface AdminConsoleProps {
   onDataChanged: () => Promise<void>;
@@ -29,6 +60,7 @@ export function AdminConsole({ onDataChanged }: AdminConsoleProps) {
     {}
   );
   const [busy, setBusy] = useState(false);
+  const [extractingDocId, setExtractingDocId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -74,6 +106,25 @@ export function AdminConsole({ onDataChanged }: AdminConsoleProps) {
       setError(err instanceof Error ? err.message : "Document review failed");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleExtractDoc(docId: string) {
+    setExtractingDocId(docId);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await api.extractDocument(docId);
+      setDocs((prev) => prev.map((d) => (d.id === docId ? updated : d)));
+      const src = updated.extracted_fields?.source || "unknown";
+      setNotice(
+        `AI extraction completed for ${updated.doc_type} (${src}). Review fields manually before Approve/Reject.`
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "AI extraction failed");
+    } finally {
+      setExtractingDocId(null);
     }
   }
 
@@ -155,54 +206,212 @@ export function AdminConsole({ onDataChanged }: AdminConsoleProps) {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {sortedDocs.map((d) => (
-              <tr key={d.id}>
-                <td className="px-4 py-2.5 font-semibold text-slate-800">
-                  {d.doc_type}
-                </td>
-                <td className="px-4 py-2.5 font-mono text-slate-600">
-                  {d.doc_number}
-                </td>
-                <td className="px-4 py-2.5 text-slate-600">
-                  {d.valid_until || "—"}
-                </td>
-                <td className="px-4 py-2.5">
-                  <span
-                    className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
-                      d.review_status === "APPROVED"
-                        ? "bg-emerald-50 text-emerald-700"
-                        : d.review_status === "REJECTED"
-                          ? "bg-red-50 text-red-700"
-                          : "bg-amber-50 text-amber-700"
-                    }`}
-                  >
-                    {d.review_status}
-                  </span>
-                </td>
-                <td className="px-4 py-2.5 text-right">
-                  <div className="inline-flex gap-1.5">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleReviewDoc(d.id, "APPROVED")}
-                      className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      <CheckCircle2 className="h-3 w-3" />
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleReviewDoc(d.id, "REJECTED")}
-                      className="inline-flex items-center gap-1 rounded border border-red-300 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
-                    >
-                      <XCircle className="h-3 w-3" />
-                      Reject
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
+            {sortedDocs.map((d) => {
+              const canExtract =
+                d.review_status === "PENDING" &&
+                AI_EXTRACTABLE_TYPES.has(d.doc_type);
+              const isExtracting = extractingDocId === d.id;
+              const extracted = d.extracted_fields;
+              const confidence =
+                d.extraction_confidence ?? extracted?.confidence ?? null;
+              const confBadge = getConfidenceBadge(confidence);
+              const mismatches = extracted?.mismatches || [];
+
+              return (
+                <Fragment key={d.id}>
+                  <tr>
+                    <td className="px-4 py-2.5 font-semibold text-slate-800">
+                      {d.doc_type}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-slate-600">
+                      {d.doc_number}
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-600">
+                      {d.valid_until || "—"}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <span
+                        className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                          d.review_status === "APPROVED"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : d.review_status === "REJECTED"
+                              ? "bg-red-50 text-red-700"
+                              : "bg-amber-50 text-amber-700"
+                        }`}
+                      >
+                        {d.review_status}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      <div className="inline-flex flex-wrap justify-end gap-1.5">
+                        {canExtract && (
+                          <button
+                            type="button"
+                            disabled={busy || isExtracting}
+                            onClick={() => void handleExtractDoc(d.id)}
+                            className="inline-flex items-center gap-1 rounded border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                          >
+                            {isExtracting ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3 w-3" />
+                            )}
+                            {isExtracting ? "Extracting…" : "Run AI Extract"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleReviewDoc(d.id, "APPROVED")}
+                          className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="h-3 w-3" />
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleReviewDoc(d.id, "REJECTED")}
+                          className="inline-flex items-center gap-1 rounded border border-red-300 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                        >
+                          <XCircle className="h-3 w-3" />
+                          Reject
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                  {extracted && (
+                    <tr className="bg-slate-50/70">
+                      <td colSpan={5} className="px-4 py-3">
+                        <div className="rounded-lg border border-slate-200 bg-white p-3.5 text-xs shadow-sm">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="inline-flex items-center gap-1 font-semibold text-slate-900">
+                                <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+                                AI Extraction Card
+                              </span>
+                              <span
+                                className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${confBadge.className}`}
+                              >
+                                {confBadge.label}
+                              </span>
+                              {extracted.source === "mock_fallback" && (
+                                <span className="rounded border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                                  mock_fallback
+                                </span>
+                              )}
+                            </div>
+                            {extracted.notes && (
+                              <span className="text-[11px] text-slate-500">
+                                {extracted.notes}
+                              </span>
+                            )}
+                          </div>
+
+                          {mismatches.length > 0 && (
+                            <div className="mt-2.5 flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                              <div className="space-y-0.5">
+                                <div className="font-semibold">
+                                  Mismatch Warning
+                                </div>
+                                {mismatches.map((msg, idx) => (
+                                  <div key={idx}>{msg}</div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                            <div className="rounded border border-slate-100 bg-slate-50 p-2">
+                              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                Doc Number
+                              </div>
+                              <div className="mt-1 text-[11px] text-slate-600">
+                                <span className="font-medium text-slate-500">
+                                  Submitted:
+                                </span>{" "}
+                                <span className="font-mono">
+                                  {d.doc_number}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-900">
+                                <span className="font-medium text-slate-500">
+                                  Extracted:
+                                </span>{" "}
+                                <span className="font-mono font-semibold">
+                                  {extracted.doc_number || "—"}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="rounded border border-slate-100 bg-slate-50 p-2">
+                              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                Valid Until
+                              </div>
+                              <div className="mt-1 text-[11px] text-slate-600">
+                                <span className="font-medium text-slate-500">
+                                  Submitted:
+                                </span>{" "}
+                                {d.valid_until || "—"}
+                              </div>
+                              <div className="text-[11px] text-slate-900">
+                                <span className="font-medium text-slate-500">
+                                  Extracted:
+                                </span>{" "}
+                                <span className="font-semibold">
+                                  {extracted.valid_until || "—"}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="rounded border border-slate-100 bg-slate-50 p-2">
+                              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                Entity Name
+                              </div>
+                              <div className="mt-1 text-[11px] text-slate-600">
+                                <span className="font-medium text-slate-500">
+                                  Submitted:
+                                </span>{" "}
+                                —
+                              </div>
+                              <div className="text-[11px] text-slate-900">
+                                <span className="font-medium text-slate-500">
+                                  Extracted:
+                                </span>{" "}
+                                <span className="font-semibold">
+                                  {extracted.entity_name || "—"}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="rounded border border-slate-100 bg-slate-50 p-2">
+                              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                Issuing Authority
+                              </div>
+                              <div className="mt-1 text-[11px] text-slate-600">
+                                <span className="font-medium text-slate-500">
+                                  Submitted:
+                                </span>{" "}
+                                —
+                              </div>
+                              <div className="text-[11px] text-slate-900">
+                                <span className="font-medium text-slate-500">
+                                  Extracted:
+                                </span>{" "}
+                                <span className="font-semibold">
+                                  {extracted.issuing_authority || "—"}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>

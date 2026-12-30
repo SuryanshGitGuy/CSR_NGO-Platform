@@ -26,6 +26,7 @@ from app.schemas.common import (
     ScoreSnapshotOut,
 )
 from app.services.audit import append_audit_log
+from app.services.doc_extractor import append_mismatch_warnings, extract_document_fields
 from app.services.scoring import REQUIRED_NGO_DOC_TYPES, recompute_ngo_score_snapshot
 from app.services.storage import build_object_key, get_storage_backend
 
@@ -284,3 +285,69 @@ def review_document(
             else None
         ),
     )
+
+
+@router.post("/{document_id}/extract", response_model=DocumentDetailOut)
+def extract_document_metadata(
+    document_id: UUID,
+    current_user: User = Depends(require_roles(*ALL_ROLES)),
+    db: Session = Depends(get_db),
+) -> DocumentDetailOut:
+    doc = db.get(Document, document_id)
+    if doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found",
+        )
+
+    is_verifier = current_user.role == UserRole.PLATFORM_VERIFIER
+    is_owning_ngo_admin = (
+        current_user.role == UserRole.NGO_ADMIN
+        and current_user.organization_id == doc.organization_id
+    )
+    if not (is_verifier or is_owning_ngo_admin):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="AI extraction is restricted to PLATFORM_VERIFIER and the owning NGO_ADMIN",
+        )
+
+    storage = get_storage_backend()
+    if not storage.exists(doc.file_path):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document file missing in storage",
+        )
+
+    try:
+        extracted = extract_document_fields(doc.file_path, doc.doc_type.value)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"AI extraction failed: {exc}",
+        ) from exc
+
+    enriched = append_mismatch_warnings(extracted, doc.doc_number)
+    doc.extracted_fields = enriched
+    doc.extraction_confidence = enriched["confidence"]
+    db.flush()
+
+    append_audit_log(
+        db,
+        actor_user_id=current_user.id,
+        action="DOC_AI_EXTRACTED",
+        target_type="document",
+        target_id=str(doc.id),
+        payload={
+            "doc_type": doc.doc_type.value,
+            "confidence": doc.extraction_confidence,
+            "source": enriched.get("source", "unknown"),
+        },
+    )
+    db.commit()
+    db.refresh(doc)
+    return DocumentDetailOut.model_validate(doc)
